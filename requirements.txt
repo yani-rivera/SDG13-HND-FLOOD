@@ -1,0 +1,11 @@
+numpy>=1.26
+scipy>=1.11
+numba>=0.59            # HAND: fill, flow directions, accumulation (pure Python, compiled on first run)
+rasterio>=1.3
+matplotlib>=3.8
+PyYAML>=6.0
+shapely>=2.0           # rivers
+pyogrio>=0.7           # reading HydroRIVERS, writing the GeoPackage
+# satellite view from Microsoft Planetary Computer (pure Python)
+pystac-client>=0.7
+planetary-computer>=1.0

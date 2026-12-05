@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="referrer" content="no-referrer">
+<title>Map viewer</title>
+<style>
+:root{--bg:#2b3a42;--text:#f4f1e8;--panel:#22303a;--line:rgba(244,241,232,.18)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:12px 16px 8px;text-align:center}
+header h1{margin:0;font-size:clamp(20px,4vw,30px);letter-spacing:.04em}
+header p{margin:2px 0 0;opacity:.85;font-size:14px}
+.wrap{display:grid;grid-template-columns:1fr 360px;height:calc(100% - 70px)}
+.mapbox{position:relative;overflow:hidden;background:var(--bg)}
+#map{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#map.drag{cursor:grabbing}
+#map:focus-visible{outline:2px solid #ffd27a;outline-offset:-2px}
+.zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.zoom button{width:44px;height:44px;font-size:20px}
+.scale{position:absolute;left:12px;bottom:12px;background:var(--panel);opacity:.9;border-radius:6px;
+  padding:4px 8px 6px;font-size:12px}
+.sig{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;
+  font-size:12px;pointer-events:none;background:var(--panel);border-radius:6px;padding:4px 8px;
+  max-width:60%}
+.sig img{height:30px;width:auto;flex:none}
+.scale .bar{height:5px;border:1px solid var(--text);border-top:none;margin-top:2px}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;
+  font:inherit;cursor:pointer;min-height:44px;padding:4px 12px}
+button[aria-pressed="true"]{background:var(--text);color:var(--bg);font-weight:600}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
+.panel{background:var(--panel);overflow-y:auto;padding:12px 14px 24px;border-left:1px solid var(--line)}
+.tabs,.layers{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.row{display:flex;align-items:center;gap:12px;margin:6px 0;flex-wrap:wrap}
+.row label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.row input[type=checkbox]{width:20px;height:20px}
+.row input[type=range]{width:120px}
+.sub{font-size:13.5px;opacity:.9;margin:2px 0 6px}
+.read{font-weight:600;min-height:1.5em;margin:8px 0}
+.summary{font-size:13.5px;opacity:.9;margin:6px 0}
+svg.chart{width:100%;max-width:340px;height:auto;display:block;margin-top:2px}
+.legend img{width:100%;max-width:330px;display:block}
+.key div{display:flex;align-items:center;gap:8px;font-size:13px;margin:3px 0}
+.key span.sw{width:14px;height:14px;border-radius:2px;border:1px solid var(--line);flex:none}
+h2{font-size:14px;margin:16px 0 4px;font-weight:600;opacity:.95}
+.locator img{width:100%;max-width:330px;display:block;border-radius:6px}
+.files a{color:var(--text);font-size:13px;display:inline-block;margin:2px 8px 2px 0}
+.credits{font-size:12px;opacity:.75;margin-top:14px}
+.cite{font-size:13px;opacity:.9}
+.cite a{color:var(--text);word-break:break-all}
+.hint{font-size:13px;opacity:.75}
+[hidden]{display:none !important}
+@media (max-width:900px),(orientation:portrait){
+  .wrap{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}
+  .panel{border-left:none;border-top:1px solid var(--line)}
+}
+@media (max-height:500px) and (orientation:landscape){
+  header{padding:4px 12px}
+  header h1{font-size:18px}
+  header p{display:none}
+  .wrap{grid-template-columns:1fr 300px;grid-template-rows:none;height:calc(100% - 34px)}
+  .panel{border-top:none;border-left:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p id="subtitle"></p></header>
+<div class="wrap">
+  <div class="mapbox">
+    <svg id="map" role="application" tabindex="0" aria-label="Map. Arrow keys move, plus and minus zoom, 0 resets, Enter reads the values at the centre."></svg>
+    <div class="zoom">
+      <button id="zin" aria-label="Zoom in">+</button>
+      <button id="zout" aria-label="Zoom out">&minus;</button>
+      <button id="zreset" aria-label="Reset view">&#8634;</button>
+    </div>
+    <div class="sig" id="sig" hidden><img id="sigLogo" alt="" hidden><span id="sigText"></span></div>
+    <div class="scale" aria-hidden="true"><span id="scaleLab"></span><div class="bar" id="scaleBar"></div></div>
+  </div>
+  <div class="panel">
+    <div class="tabs" id="tabs" role="group" aria-label="Area"></div>
+    <div class="layers" id="layers" role="group" aria-label="Map"></div>
+    <div class="sub" id="layerSub"></div>
+    <div class="read" id="read" aria-live="polite"></div>
+    <div class="hint">Tap or click the map to read the values. Drag to move, pinch or scroll to zoom.</div>
+    <div class="row">
+      <label>Opacity <input type="range" id="opacity" min="0" max="100" value="100" aria-label="Map opacity"></label>
+      <label id="riversToggle"><input type="checkbox" id="showRivers" checked> Rivers</label>
+      <label id="placesToggle"><input type="checkbox" id="showPlaces" checked> Places</label>
+      <label id="reliefToggle"><input type="checkbox" id="showRelief" checked> Relief</label>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="key" id="key"></div>
+    <div class="summary" id="summary"></div>
+    <div id="chartBox"></div>
+    <div class="locator" id="locatorBox" hidden><h2>Where it is</h2><img id="locator" alt="Locator map: the area within Honduras"></div>
+    <div id="citeBox" hidden><h2>How to cite</h2><div class="cite" id="cite"></div></div>
+    <h2>Data files</h2>
+    <div class="files" id="files"></div>
+    <div class="credits" id="credits"></div>
+  </div>
+</div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("data").textContent);
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("map");
+  var root = document.documentElement;
+  root.style.setProperty("--bg", D.colors.bg);
+  root.style.setProperty("--text", D.colors.text);
+  root.style.setProperty("--panel", D.colors.panel);
+  root.style.setProperty("--line", D.colors.line);
+  function el(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) { e.setAttribute(k, attrs[k]); }
+    if (parent) { parent.appendChild(e); }
+    return e;
+  }
+  function txt(id, s) { document.getElementById(id).textContent = s; }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  txt("title", D.title); txt("subtitle", D.subtitle);
+  document.title = D.title + " - " + D.subtitle;
+
+  // ---- layers of the svg ----------------------------------------------------------
+  var imgLayer = el("image", {x: 0, y: 0, preserveAspectRatio: "none"}, svg);
+  var imgRelief = el("image", {x: 0, y: 0, preserveAspectRatio: "none"}, svg);
+  var gBox = el("g", {}, svg);
+  var gRivers = el("g", {fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round"}, svg);
+  var gPlaces = el("g", {}, svg);
+  var gTap = el("g", {}, svg);
+  var placeLabels = [], placeDots = [];
+  var cur = {v: 0, l: 0};
+
+  function V() { return D.views[cur.v]; }
+  function L() { return V().layers[cur.l]; }
+
+  function drawView() {
+    var v = V(), f = v.frame;
+    [imgLayer, imgRelief].forEach(function (im) { im.setAttribute("width", f.w); im.setAttribute("height", f.h); });
+    var reliefOn = document.getElementById("showRelief").checked;
+    if (v.relief) { imgRelief.setAttribute("href", v.relief); imgRelief.setAttribute("display", reliefOn ? "inline" : "none"); }
+    else { imgRelief.setAttribute("display", "none"); }
+    document.getElementById("reliefToggle").hidden = !v.relief;
+    clear(gBox); clear(gRivers); clear(gPlaces); clear(gTap);
+    if (v.box) {
+      el("rect", {x: v.box.x, y: v.box.y, width: v.box.w, height: v.box.h, fill: "none",
+                  stroke: D.colors.text, "stroke-width": 1.4, "stroke-dasharray": "6 4",
+                  "vector-effect": "non-scaling-stroke"}, gBox);
+    }
+    v.rivers.forEach(function (r) {
+      el("path", {d: r.d, stroke: D.colors.bg, "stroke-width": r.w * 1.4 + 1.6, "stroke-opacity": .55,
+                  "vector-effect": "non-scaling-stroke"}, gRivers);
+      el("path", {d: r.d, stroke: D.colors.river, "stroke-width": r.w * 1.4,
+                  "vector-effect": "non-scaling-stroke"}, gRivers);
+    });
+    document.getElementById("riversToggle").hidden = !v.rivers.length;
+    placeLabels = []; placeDots = [];
+    v.places.forEach(function (p) {
+      placeDots.push(el("circle", {cx: p.x, cy: p.y, fill: D.colors.text, stroke: D.colors.bg,
+                                   "stroke-width": 1.2, "vector-effect": "non-scaling-stroke"}, gPlaces));
+      var t = el("text", {x: p.x, y: p.y, fill: D.colors.text, stroke: D.colors.bg, "paint-order": "stroke",
+                          "stroke-linejoin": "round", "text-anchor": "middle"}, gPlaces);
+      t.textContent = p.n; placeLabels.push(t);
+    });
+    document.getElementById("placesToggle").hidden = !v.places.length;
+    // layer buttons of this view
+    var box = document.getElementById("layers"); clear(box);
+    v.layers.forEach(function (ly, i) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = ly.label;
+      b.setAttribute("aria-pressed", i === cur.l ? "true" : "false");
+      b.addEventListener("click", function () { cur.l = i; drawLayer(); });
+      box.appendChild(b);
+    });
+    fit();
+    drawLayer();
+  }
+
+  function drawLayer() {
+    var ly = L();
+    imgLayer.setAttribute("href", ly.img);
+    Array.prototype.forEach.call(document.getElementById("layers").children, function (b, i) {
+      b.setAttribute("aria-pressed", i === cur.l ? "true" : "false");
+    });
+    txt("layerSub", ly.subtitle); txt("summary", ly.summary); txt("credits", ly.credits);
+    var lg = document.getElementById("legend"); clear(lg);
+    if (ly.legend) { var im = document.createElement("img"); im.src = ly.legend; im.alt = "Colour scale"; lg.appendChild(im); }
+    var key = document.getElementById("key"); clear(key);
+    (ly.key || []).forEach(function (k) {
+      var row = document.createElement("div"), sw = document.createElement("span"), s = document.createElement("span");
+      sw.className = "sw"; sw.style.setProperty("background", k[0]); s.textContent = k[1];
+      row.appendChild(sw); row.appendChild(s); key.appendChild(row);
+    });
+    drawChart(ly.chart);
+    txt("read", ""); clear(gTap);
+  }
+
+  // ---- chart of the layer (lollipops or bars) ------------------------------------------
+  function drawChart(c) {
+    var box = document.getElementById("chartBox"); clear(box);
+    if (!c) { return; }
+    var h2 = document.createElement("h2"); h2.textContent = c.title; box.appendChild(h2);
+    var W = 340, H = 180, M = {l: 46, r: 8, t: 18, b: 34};
+    var s = el("svg", {viewBox: "0 0 " + W + " " + H, "class": "chart", role: "img", "aria-label": c.title}, box);
+    var vals = [].concat(c.values || [], c.target || [], c.normal || [], c.points || []).filter(function (v) { return v !== null; });
+    (c.boxes || []).forEach(function (b) { if (b) { vals.push(b[0], b[4]); } });
+    var lo = Math.min(0, Math.min.apply(null, vals)), hi = Math.max.apply(null, vals);
+    var free = (c.type === "lollipop" && c.normal_style === "ring") || c.type === "box";
+    if (free) { lo = Math.min.apply(null, vals); }
+    var pad = (hi - lo) * 0.12 || 1; hi += pad; if (lo < 0 || free) { lo -= pad; }
+    var n = c.labels.length, bw = (W - M.l - M.r) / n;
+    var X = function (i) { return M.l + bw * (i + 0.5); };
+    var Y = function (v) { return M.t + (1 - (v - lo) / (hi - lo)) * (H - M.t - M.b); };
+    var T = D.colors.text;
+    el("line", {x1: M.l, x2: W - M.r, y1: Y(Math.max(lo, 0)), y2: Y(Math.max(lo, 0)), stroke: T, "stroke-opacity": .5}, s);
+    el("line", {x1: M.l, x2: M.l, y1: M.t, y2: H - M.b, stroke: T, "stroke-opacity": .5}, s);
+    [lo, (lo + hi) / 2, hi].forEach(function (v) {
+      var t = el("text", {x: M.l - 4, y: Y(v) + 3, "font-size": 9, fill: T, "text-anchor": "end"}, s);
+      t.textContent = Math.abs(hi - lo) < 5 ? v.toFixed(1) : Math.round(v).toLocaleString();
+    });
+    var yl = el("text", {x: 10, y: H / 2 - 6, "font-size": 9, fill: T, "text-anchor": "middle", transform: "rotate(-90 10 " + (H / 2 - 6) + ")"}, s);
+    yl.textContent = c.ylabel || "";
+    var every = c.label_every || 1;
+    c.labels.forEach(function (lab, i) {
+      if (i % every) { return; }
+      var t = el("text", {x: X(i), y: H - M.b + 12, "font-size": 9, fill: T, "text-anchor": "middle"}, s); t.textContent = lab;
+    });
+    if (c.type === "box") {
+      c.boxes.forEach(function (b, i) {
+        if (!b) { return; }
+        var col = c.colors ? c.colors[i] : T, x = X(i), w = Math.min(bw * 0.55, 26);
+        el("line", {x1: x, x2: x, y1: Y(b[0]), y2: Y(b[4]), stroke: T, "stroke-opacity": .7}, s);
+        [b[0], b[4]].forEach(function (v) { el("line", {x1: x - w / 4, x2: x + w / 4, y1: Y(v), y2: Y(v), stroke: T, "stroke-opacity": .7}, s); });
+        var r = el("rect", {x: x - w / 2, width: w, y: Y(b[3]), height: Math.max(Y(b[1]) - Y(b[3]), 1), fill: col, "fill-opacity": c.colors ? .85 : .25, stroke: T, "stroke-width": .6}, s);
+        var tt = document.createElementNS(NS, "title");
+        tt.textContent = c.labels[i] + ": median " + b[2].toLocaleString() + ", middle half " + b[1].toLocaleString() + "–" + b[3].toLocaleString();
+        r.appendChild(tt);
+        el("line", {x1: x - w / 2, x2: x + w / 2, y1: Y(b[2]), y2: Y(b[2]), stroke: T, "stroke-width": 1.6}, s);
+      });
+      (c.points || []).forEach(function (v, i) {
+        if (v === null) { return; }
+        var d = el("circle", {cx: X(i), cy: Y(v), r: 4, fill: (c.point_colors || [])[i] || T, stroke: T, "stroke-width": .8}, s);
+        var tt = document.createElementNS(NS, "title"); tt.textContent = c.labels[i] + ": " + v.toLocaleString(); d.appendChild(tt);
+      });
+      if (c.names) {
+        var lg2 = el("text", {x: W - M.r, y: 10, "font-size": 9, fill: T, "text-anchor": "end"}, s);
+        lg2.textContent = (c.points ? "● " + c.names[0] + "   " : "") + "▭ " + c.names[1];
+      }
+      if (c.note) { var nt = document.createElement("div"); nt.className = "hint"; nt.textContent = c.note; box.appendChild(nt); }
+    } else if (c.type === "bars") {
+      c.values.forEach(function (v, i) {
+        if (v === null) { return; }
+        var y0 = Y(Math.max(lo, 0)), y1 = Y(v);
+        var r = el("rect", {x: X(i) - bw * 0.36, width: bw * 0.72, y: Math.min(y0, y1), height: Math.abs(y0 - y1), fill: c.colors[i]}, s);
+        var tt = document.createElementNS(NS, "title"); tt.textContent = lab0(c, i) + ": " + fmtv(c, v); r.appendChild(tt);
+        if (c.value_fmt && n <= 12) {
+          var t = el("text", {x: X(i), y: y1 - 3, "font-size": 8.5, fill: T, "text-anchor": "middle"}, s); t.textContent = fmtv(c, v);
+        }
+      });
+    } else {
+      c.normal.forEach(function (v, i) {
+        if (v === null) { return; }
+        if (c.normal_style === "ring") { el("circle", {cx: X(i), cy: Y(v), r: 4.5, fill: "none", stroke: T, "stroke-width": 1}, s); }
+        else { el("rect", {x: X(i) - bw * 0.3, width: bw * 0.6, y: Y(v), height: Y(Math.max(lo, 0)) - Y(v), fill: T, "fill-opacity": .18}, s); }
+      });
+      c.target.forEach(function (v, i) {
+        if (v === null) { return; }
+        var base = c.normal_style === "ring" ? c.normal[i] : Math.max(lo, 0);
+        el("line", {x1: X(i), x2: X(i), y1: Y(base), y2: Y(v), stroke: c.colors[i], "stroke-width": 2}, s);
+        var d = el("circle", {cx: X(i), cy: Y(v), r: 3.6, fill: c.colors[i], stroke: T, "stroke-width": .6}, s);
+        var tt = document.createElementNS(NS, "title"); tt.textContent = c.labels[i] + ": " + v.toLocaleString() + (c.normal[i] !== null ? " (normal " + c.normal[i].toLocaleString() + ")" : ""); d.appendChild(tt);
+      });
+      if (c.names) {
+        var lg = el("text", {x: W - M.r, y: 10, "font-size": 9, fill: T, "text-anchor": "end"}, s);
+        lg.textContent = "● " + c.names[0] + "   " + (c.normal_style === "ring" ? "○ " : "▮ ") + c.names[1];
+      }
+    }
+  }
+  function fmtv(c, v) { return (c.value_fmt || "{v}").replace("{v}", Math.abs(v) < 10 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toLocaleString()); }
+  function lab0(c, i) { return c.labels[i]; }
+
+  // ---- view (pan and zoom) ----------------------------------------------------------
+  var view = {x: 0, y: 0, w: 1, h: 1};
+  function niceLen(m) { var p = Math.pow(10, Math.floor(Math.log10(m))); return [5, 2, 1].map(function (k) { return k * p; }).find(function (x) { return x <= m; }) || p; }
+  function apply() {
+    svg.setAttribute("viewBox", view.x + " " + view.y + " " + view.w + " " + view.h);
+    var px = view.w / Math.max(svg.clientWidth, 1);
+    placeLabels.forEach(function (t) { t.setAttribute("font-size", 12.5 * px); t.setAttribute("stroke-width", 3 * px); t.setAttribute("dy", -7 * px); });
+    placeDots.forEach(function (c) { c.setAttribute("r", 3.5 * px); });
+    gTap.querySelectorAll("circle").forEach(function (c) { c.setAttribute("r", 7 * px); });
+    var len = niceLen(px * 110);
+    document.getElementById("scaleBar").style.setProperty("width", (len / px) + "px");
+    txt("scaleLab", len >= 1000 ? (len / 1000) + " km" : len + " m");
+  }
+  function fit() {
+    var f = V().frame, aspect = svg.clientWidth / Math.max(svg.clientHeight, 1);
+    if (f.w / f.h > aspect) { view.w = f.w; view.h = f.w / aspect; view.x = 0; view.y = (f.h - view.h) / 2; }
+    else { view.h = f.h; view.w = f.h * aspect; view.y = 0; view.x = (f.w - view.w) / 2; }
+    apply();
+  }
+  function toMap(cx, cy) {
+    var r = svg.getBoundingClientRect();
+    return {x: view.x + (cx - r.left) / r.width * view.w, y: view.y + (cy - r.top) / r.height * view.h};
+  }
+  function zoomAt(f, cx, cy) {
+    var fw = V().frame.w, nw = Math.min(Math.max(view.w * f, fw / 80), fw * 3), k = nw / view.w;
+    view.x = cx - (cx - view.x) * k; view.y = cy - (cy - view.y) * k; view.w *= k; view.h *= k; apply();
+  }
+  var pointers = new Map(), moved = false, lastPinch = 0, start = null;
+  function pinch() { var p = Array.from(pointers.values()); return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); }
+  svg.addEventListener("pointerdown", function (e) {
+    svg.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    moved = false; start = {x: e.clientX, y: e.clientY};
+    if (pointers.size === 2) { lastPinch = pinch(); }
+    svg.classList.add("drag");
+  });
+  svg.addEventListener("pointermove", function (e) {
+    if (!pointers.has(e.pointerId)) { return; }
+    var prev = pointers.get(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) { moved = true; }
+    var r = svg.getBoundingClientRect();
+    if (pointers.size === 1) {
+      view.x -= (e.clientX - prev.x) / r.width * view.w; view.y -= (e.clientY - prev.y) / r.height * view.h; apply();
+    } else if (pointers.size === 2) {
+      var d = pinch();
+      if (lastPinch > 0) { var p = Array.from(pointers.values()), c = toMap((p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2); zoomAt(lastPinch / d, c.x, c.y); }
+      lastPinch = d;
+    }
+  });
+  function up(e) {
+    if (pointers.size === 1 && !moved && e.type === "pointerup") { readAt(e.clientX, e.clientY); }
+    pointers.delete(e.pointerId); if (pointers.size < 2) { lastPinch = 0; }
+    if (!pointers.size) { svg.classList.remove("drag"); }
+  }
+  svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
+  svg.addEventListener("wheel", function (e) { e.preventDefault(); var c = toMap(e.clientX, e.clientY); zoomAt(e.deltaY > 0 ? 1.2 : 1 / 1.2, c.x, c.y); }, {passive: false});
+  document.getElementById("zin").addEventListener("click", function () { zoomAt(1 / 1.5, view.x + view.w / 2, view.y + view.h / 2); });
+  document.getElementById("zout").addEventListener("click", function () { zoomAt(1.5, view.x + view.w / 2, view.y + view.h / 2); });
+  document.getElementById("zreset").addEventListener("click", fit);
+  svg.addEventListener("keydown", function (e) {
+    var step = 0.1, cx = view.x + view.w / 2, cy = view.y + view.h / 2, done = true;
+    if (e.key === "ArrowLeft") { view.x -= view.w * step; apply(); }
+    else if (e.key === "ArrowRight") { view.x += view.w * step; apply(); }
+    else if (e.key === "ArrowUp") { view.y -= view.h * step; apply(); }
+    else if (e.key === "ArrowDown") { view.y += view.h * step; apply(); }
+    else if (e.key === "+" || e.key === "=") { zoomAt(1 / 1.3, cx, cy); }
+    else if (e.key === "-" || e.key === "_") { zoomAt(1.3, cx, cy); }
+    else if (e.key === "0") { fit(); }
+    else if (e.key === "Enter") { var r = svg.getBoundingClientRect(); readAt(r.left + r.width / 2, r.top + r.height / 2); }
+    else { done = false; }
+    if (done) { e.preventDefault(); }
+  });
+  window.addEventListener("resize", fit);
+
+  // ---- reading values -----------------------------------------------------------------
+  var cache = new Map();
+  function grid(g) {
+    if (!cache.has(g)) {
+      var bin = atob(g.b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
+      for (var i = 0; i < bin.length; i++) { u8[i] = bin.charCodeAt(i); }
+      cache.set(g, new Int16Array(buf));
+    }
+    return cache.get(g);
+  }
+  function fmt(v, dec) { return v.toLocaleString(undefined, {minimumFractionDigits: dec, maximumFractionDigits: dec}); }
+  function readAt(cx, cy) {
+    var m = toMap(cx, cy), f = V().frame, ly = L();
+    clear(gTap);
+    if (m.x < 0 || m.y < 0 || m.x >= f.w || m.y >= f.h) { txt("read", "Outside the map."); return; }
+    el("circle", {cx: m.x, cy: m.y, fill: "none", stroke: D.colors.text, "stroke-width": 2, "vector-effect": "non-scaling-stroke"}, gTap);
+    apply();
+    if (!ly.reads.length) { txt("read", ""); return; }
+    var parts = [];
+    ly.reads.forEach(function (r) {
+      var g = r.grid, col = Math.floor(m.x / f.w * g.cols), row = Math.floor(m.y / f.h * g.rows);
+      var q = grid(g)[row * g.cols + col];
+      var val = q / Math.pow(10, g.dec), s = fmt(val, g.dec);
+      if (r.sign && val > 0) { s = "+" + s; }
+      parts.push(q === -32768 ? r.tpl.split("{v}")[0].replace(/[:\s]+$/, "") + ": no data"
+                              : r.tpl.replace("{v}", s));
+    });
+    txt("read", parts.join(" · "));
+  }
+
+  // ---- controls ----------------------------------------------------------------------
+  var tabs = document.getElementById("tabs");
+  if (D.views.length > 1) {
+    D.views.forEach(function (v, i) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = v.label;
+      b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+      b.addEventListener("click", function () {
+        cur.v = i; cur.l = 0;
+        Array.prototype.forEach.call(tabs.children, function (x, j) { x.setAttribute("aria-pressed", j === i ? "true" : "false"); });
+        drawView();
+      });
+      tabs.appendChild(b);
+    });
+  } else { tabs.hidden = true; }
+  var op = document.getElementById("opacity");
+  op.addEventListener("input", function () { imgLayer.setAttribute("opacity", op.value / 100); });
+  document.getElementById("showRivers").addEventListener("change", function (e) { gRivers.setAttribute("display", e.target.checked ? "inline" : "none"); });
+  document.getElementById("showPlaces").addEventListener("change", function (e) { gPlaces.setAttribute("display", e.target.checked ? "inline" : "none"); });
+  document.getElementById("showRelief").addEventListener("change", function (e) { imgRelief.setAttribute("display", e.target.checked ? "inline" : "none"); });
+  if (D.locator) { document.getElementById("locator").src = D.locator; document.getElementById("locatorBox").hidden = false; }
+  if (D.signature) {
+    var sg = document.getElementById("sig");
+    txt("sigText", D.signature.text || "");
+    if (D.signature.logo) { var sl = document.getElementById("sigLogo"); sl.src = D.signature.logo; sl.hidden = false; }
+    sg.style.setProperty("opacity", String(Math.max(0.85, Math.min(1, D.signature.opacity || 0.6))));
+    sg.hidden = false;
+  }
+  if (D.cite && D.cite.text) {
+    var cb = document.getElementById("cite"), ct = document.createElement("span");
+    ct.textContent = D.cite.text + (D.cite.doi ? " " : ""); cb.appendChild(ct);
+    if (D.cite.doi && /^10\.\d{4,9}\/[-._;()\/:A-Za-z0-9]+$/.test(D.cite.doi)) {
+      var da = document.createElement("a"); da.href = "https://doi.org/" + D.cite.doi;
+      da.textContent = "https://doi.org/" + D.cite.doi; da.rel = "noopener noreferrer"; cb.appendChild(da);
+    }
+    document.getElementById("citeBox").hidden = false;
+  }
+  var files = document.getElementById("files");
+  D.files.forEach(function (f) {
+    if (!/^[\w .()\-\u00C0-\u024F]+$/.test(f)) { return; }       // plain file names only, never a URL
+    var a = document.createElement("a"); a.href = "./" + encodeURIComponent(f); a.textContent = f; a.setAttribute("download", ""); files.appendChild(a);
+  });
+  drawView();
+})();
+</script>
+</body>
+</html>

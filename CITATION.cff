@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "SDG13-HND-FLOOD: flood profiles of Honduran valleys (height above the nearest river, storm rain, satellite views)"
+version: 0.6.0
+date-released: 2026-12-05
+doi:                         # add the concept DOI ("Cite all versions") once Zenodo has archived the release
+license: MIT
+repository-code: "https://github.com/yani-rivera/SDG13-HND-FLOOD"
+authors:
+  - family-names: Rivera
+    given-names: Yanira A
+    orcid: "https://orcid.org/0000-0003-3309-5256"
+keywords:
+  - flood
+  - HAND
+  - height above nearest drainage
+  - CHIRPS
+  - storm rainfall
+  - Sentinel-2
+  - Honduras
+  - SDG 13
+  - open source

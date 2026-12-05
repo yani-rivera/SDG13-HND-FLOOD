@@ -1,0 +1,208 @@
+# Flood series configuration: height above the nearest river, rain against the normal,
+# storm rain from daily data, and a satellite view of the valley after the storms.
+# Place names, boxes, valley-floor heights, places and storm dates live in catalogs/.
+
+area_id: AGUAN                # the valley: HAND map, satellite view, valley-floor statistics
+region_id: AGUAN_REGION       # the wider area for rain (coarse data); include the upstream basin
+areas_catalog: catalogs/areas.csv
+places_catalog: catalogs/places.csv
+events_catalog: catalogs/events.csv
+
+period:                       # for the rain map (same meaning as in SDG13-HND-DROUGHT)
+  target_year: 2020
+  months: [10, 11]            # months not published yet are skipped
+
+maps: [elevation, hand, rain, storm, image]   # which maps to make (--only overrides)
+
+dem:
+  # Relief for the hillshade under every map, for the valley-floor mask and for HAND.
+  source: copernicus          # copernicus | local
+  local_path: data/raw/dem.tif
+  copernicus_url_template: "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{lat}_00_{lon}_00_DEM/Copernicus_DSM_COG_10_{lat}_00_{lon}_00_DEM.tif"
+  cache_dir: data/raw/dem
+  region_resolution_m: 250    # grid of the rain and storm maps
+  credit: "Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA."
+
+rivers:
+  source: hydrorivers
+  path: data/HydroRIVERS_v10_na_shp/HydroRIVERS_v10_na.shp
+  layer:
+  min_upland_km2: 50
+  origin:
+    name: HydroRIVERS v1.0, North and Central America
+    url: https://www.hydrosheds.org/products/hydrorivers
+    obtained: 2026-12-05
+    license: HydroSHEDS License Agreement (free use with attribution)
+  credit: "Rivers: HydroRIVERS (Lehner & Grill 2013), HydroSHEDS."
+
+elevation:
+  # Height above sea level and the slope of the valley floor (same DEM and grid as hand).
+  class_edges_m: [0, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]   # colour classes (m)
+  slope_edges_pct: [0, 0.5, 1, 2, 5]     # slope classes for the graph (%)
+  slope_smooth_px: 1.5      # light smoothing before the slope (the DEM has roofs and crowns)
+  report_below_pct: 1       # the run reports the share of the valley floor flatter than this
+  credit: "Height above sea level: Copernicus DEM GLO-30."
+
+hand:
+  # Height above the nearest drainage, from the DEM: priority-flood fill, D8 flow,
+  # accumulation, HAND. Lower = the river reaches it sooner.
+  resolution_m: 30            # grid of the HAND map (GLO-30 detail)
+  stream_threshold_km2: 5     # a cell is a stream once it drains this much land
+  burn_m: 5                   # lower the DEM this much along HydroRIVERS lines before routing
+                              #   (helps on flat floors where the DEM alone loses the channel;
+                              #   0 = off). HAND itself is measured on the original DEM.
+  burn_min_upland_km2: 200    # burn only rivers draining at least this much land
+  sea_level_m: 0.0            # ground at or below this, touching the map edge, is sea
+  class_edges_m: [0, 1, 2, 5, 10, 20]   # colour classes; above the last = one top class
+  report_below_m: 2           # the run reports the share of the valley floor below this
+  credit: "Height above the nearest river: computed from Copernicus DEM GLO-30 (HAND method)."
+
+rain:
+  # Monthly rain, as in SDG13-HND-DROUGHT (same source, normal and files). Also the
+  # normal month that the storm map compares against.
+  source: chirps              # chirps | local (rain_<year>_<MM>.tif in mm, in local_dir)
+  url_template: "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/monthly/global/tifs/chirps-v3.0.{year}.{month:02d}.tif"
+  normal_years: [1991, 2020]  # a target or storm year inside it is left out of the normal
+  resampling: bilinear        # bilinear = smooth; nearest = show the ~5 km cells as they are
+  cache_dir: data/raw/chirps
+  local_dir: data/local/rain
+  credit: "Rain: CHIRPS v3, Climate Hazards Center, UC Santa Barbara."
+
+storm:
+  # Daily rain of the storm event(s) listed in catalogs/events.csv.
+  source: chirps_daily        # chirps_daily | local (rain_daily_<YYYY>_<MM>_<DD>.tif in mm)
+  # CHIRPS v3 daily, 'rnl' (ERA5-based) final product; 'sat' (IMERG-based) also exists:
+  # change rnl to sat in both places to use it.
+  url_template: "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/daily/final/rnl/{year}/chirps-v3.0.rnl.{year}.{month:02d}.{day:02d}.tif"
+  event_ids: [ETA, IOTA]
+  chart_days_before: 3        # days shown in the daily graph before the first storm
+  chart_days_after: 5         # and after the last
+  cache_dir: data/raw/chirps_daily
+  local_dir: data/local/rain_daily
+  credit: "Storm rain: CHIRPS v3 daily (rnl), Climate Hazards Center, UC Santa Barbara."
+
+sentinel2:
+  # Scene search for the satellite view (same settings and code as the drought series).
+  stac_url: https://planetarycomputer.microsoft.com/api/stac/v1
+  collection: sentinel-2-l2a
+  max_cloud_pct: 70           # the weeks after a storm are cloudy; clouds are masked per pixel
+  max_items_per_year: 15      # least cloudy scenes first, per tile
+  scenes_per_tile: true
+  cloud_buffer_m: 60
+  mask_unclassified: true
+
+imagery:
+  # Satellite view of the valley after the storms: a cloud-free median of the window.
+  # In the false-colour view, standing water and wet ground are dark.
+  source: planetary_computer  # planetary_computer | local (image_<year>.tif in local_dir)
+  dates: ["2020-11-20", "2020-12-31"]   # remove to use the period months instead
+  resolution_m: 20
+  show_rivers: false          # rivers over the satellite view
+  cache_dir: data/raw/imagery
+  local_dir: data/local/imagery
+  credit: "Imagery: contains modified Copernicus Sentinel-2 data (ESA), L2A via Microsoft Planetary Computer."
+  true_color:
+    label: After the storms
+    stretch_percentiles: [2, 98]
+    gamma: 1.3
+    per_band: false
+  false_color:
+    label: False colour
+    figure_width_in: 6
+    stretch_percentiles: [2, 98]
+    gamma: 1.0
+    per_band: true
+    key_heading: Reading the colours
+    key:
+      - {color: "#d7263d", label: "Bright red: dense, healthy vegetation"}
+      - {color: "#b98b82", label: "Pink to brown: sparse vegetation, mud"}
+      - {color: "#9fb3ba", label: "Grey to cyan: bare ground, roads, towns"}
+      - {color: "#1b2a49", label: "Dark blue to black: water, flooded ground"}
+
+locator:
+  # Context map: Honduras and its departments, the department(s) under the map filled,
+  # and the map frame marked. An inset on every poster plus locator_<area>.png.
+  # Needs a local boundary file, e.g. OCHA COD-AB Honduras admin level 1 (HDX).
+  show: true                # inset on the posters
+  corner: top-left          # top-left | top-right | bottom-left | bottom-right
+  size: 0.24                # inset width, share of the map width
+  standalone: true          # also write locator_<area>.<render.formats>
+  highlight: overlap        # overlap (every department holding >= overlap_min_share of the
+                            #   land in the frame) | auto (the one at the map centre) | none |
+                            #   a name | [names]; names match exactly, accents and Ñ kept
+  overlap_min_share: 0.10
+  label_highlight: true
+  places: []                # reference dots, e.g. [{name: Tegucigalpa, lon: -87.2068, lat: 14.0723}]
+  boundaries:
+    path: data/local/hnd_adm1.gpkg
+    layer:
+    name_field: ADM1_ES
+    origin:
+      name: OCHA COD-AB Honduras, administrative level 1
+      url: https://data.humdata.org/dataset/cod-ab-hnd
+      obtained:               # FILL IN: the date you downloaded hnd_adm1.gpkg (as in your drought config)
+      license: CC BY-IGO
+      credit: "Boundaries: OCHA COD-AB"
+
+render:
+  background: "#2b3a42"
+  title_color: "#f4f1e8"
+  river_color: "#9fd3e6"
+  river_width_pt: [0.35, 2.2] # thinnest and widest river line
+  sea_color: "#3e5a69"         # sea, and no-data areas of the rain maps (CHIRPS is land only)
+  light_azimuth_deg: 315      # hillshade light, as in the Tanaka maps
+  light_altitude_deg: 45
+  hillshade_alpha: 0.45       # lighter shading lets the height colours show
+  interpolation: bilinear
+  figure_width_in: 10
+  graph_height_in: 1.8
+  dpi: 300
+  formats: [png]
+  elevation:
+    # one colour per class of elevation.class_edges_m (9 classes for 0,5,10,...,2000):
+    # greens on the flat floor, ochres on the foothills, browns on the mountains
+    colors: ["#2e6b5e", "#4f8a63", "#7aa96b", "#b4c97c", "#e8dc8e", "#e0b46a", "#c4874f", "#9a6545", "#e9e2d8"]
+    slope_colormap: YlOrBr    # slope classes in the graph
+  hand:
+    colormap: YlGnBu_r        # dark blue = at river level, pale = high above it
+  rain:
+    colormap: BrBG            # brown = drier, green = wetter (same as the drought series)
+    limit_pct: 50
+  storm:
+    colormap: YlGnBu
+    limit_mm:                 # top of the colour scale; empty = 99th percentile of the map
+  signature:
+    show: true
+    text:                     # empty: "Map: <author> · ORCID <id>" from CITATION.cff
+    footer: true
+    corner: bottom-right
+    opacity: 0.6
+    size_pt: 7
+    logo: assets/logo_mono.png
+    logo_tint: auto
+    logo_height_in: 0.3
+    viewer: true
+
+viewer:
+  # One self-contained interactive HTML per run (flood_<area>.html).
+  make: true
+  max_px: 1600              # longest side of each map image in the viewer
+  value_px: 450             # detail of the tap-to-read grids
+  image_format: webp        # webp (small, lossy) | png (lossless, larger)
+  webp_quality: 85
+
+cache:
+  # The record of downloaded files, written after every run; see python scripts/cache.py
+  manifest: data/raw/cache_manifest.csv
+
+report:
+  # One PDF per run, report_<area>.pdf: what the run found, what was made, where every input
+  # came from, the settings, how to reproduce it, credits, how to cite, then the posters.
+  make: true
+  include_posters: true       # every poster as a full page after the text
+  map_license: CC BY 4.0      # licence of the maps and data this run makes
+  author:                     # empty: from CITATION.cff
+
+output:
+  dir: output
+  run_log: output/run_log.csv
