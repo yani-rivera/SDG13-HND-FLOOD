@@ -1,0 +1,3 @@
+area_id,title,subtitle,west,south,east,north,utm_epsg,floor_max_m
+OTO,VALLE DE OTORO,Intibucá,-88.15,14.32,-87.81,14.65,32616,800
+OTO_REGION,VALLE DE OTORO,Intibucá and neighbours,-88.50,13.98,-87.45,15.00,32616,
