@@ -34,7 +34,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=str(PROJECT_ROOT / "config" / "config.yaml"))
     ap.add_argument("--only", nargs="+", metavar="MAP",
-                    help="maps to make, with spaces or commas: elevation hand rain storm image "
+                    help="maps to make, with spaces or commas: elevation hand rain storm image depth floor "
                          "(overrides maps:)")
     ap.add_argument("--refresh", action="store_true", help="download again, ignore caches")
     args = ap.parse_args()
@@ -80,7 +80,7 @@ def main():
             ctx["locator"] = {"bnd": loc.load_boundaries(lcfg, crs), "lc": lcfg}
     except (ValueError, OSError) as e:
         sys.exit(f"locator: {e}")
-    if {"hand", "elevation"} & set(maps):
+    if {"hand", "elevation", "depth", "floor"} & set(maps):
         ctx["grid"] = area_grid(area, cfg["hand"]["resolution_m"])
         ctx["elev"], src, _ = get_dem(cfg, area, ctx["grid"], args.refresh)
         ctx["hill"] = hillshade(ctx["elev"], ctx["grid"].cell_m, rcfg["light_azimuth_deg"],
@@ -127,7 +127,7 @@ def main():
             print(f"  - viewer: {Path(page).name} ({Path(page).stat().st_size / 1e6:.1f} MB)")
 
     print("[3/3] Provenance")
-    records["relief"] = {"sources": sorted(set(dem_sources))}
+    records["relief"] = {"sources": sorted(set(dem_sources + ctx.get("_extra_dem_sources", [])))}
     if ctx["rivers"] is not None:
         r = ctx["rivers"]
         records["rivers"] = {"file": Path(r["path"]).name, "sha256": file_sha256(r["path"]),

@@ -15,7 +15,6 @@
 import calendar
 
 import numpy as np
-from matplotlib import colormaps
 from matplotlib.colors import BoundaryNorm, Normalize, TwoSlopeNorm
 
 from . import chart, hydro, imagery, web
@@ -109,6 +108,13 @@ def _credits(cfg, key, ctx):
     return _with_locator_credit(" ".join(p.strip() for p in parts if p), ctx)
 
 
+def _hand_note(area):
+    """Optional per-valley note for the HAND map (areas.csv column hand_note), e.g. levees
+    the 30 m DEM cannot see. Placed first in the credits so it is read."""
+    note = (area.get("hand_note") or "").strip()
+    return f"Note: {note.rstrip('.')}. " if note else ""
+
+
 def _lines(ctx, cfg):
     return rv.draw_lines(ctx.get("rivers"), cfg["render"])
 
@@ -175,6 +181,33 @@ def sea_mask(elev, sea_level_m):
     return np.isin(lab, edge[edge > 0])
 
 
+def flat_water(elev, cell_m, min_km2=0.25, tolerance_m=0.01):
+    """Lakes and lagoons: Copernicus GLO-30 (and FABDEM, made from it) sets each water body
+    to one flat height, so a connected patch whose 3x3 neighbourhood varies by no more than
+    tolerance_m over at least min_km2 is water. Real ground is never that flat over that
+    much land in a surface or terrain model (noise alone is decimetres)."""
+    from scipy import ndimage
+    rng = ndimage.maximum_filter(elev, 3) - ndimage.minimum_filter(elev, 3)
+    flat = rng <= tolerance_m
+    lab, n = ndimage.label(flat)
+    if not n:
+        return flat
+    sizes = ndimage.sum(flat, lab, index=np.arange(1, n + 1)) * cell_m ** 2 / 1e6
+    keep = np.flatnonzero(sizes >= min_km2) + 1
+    return np.isin(lab, keep)
+
+
+def water_masks(elev, cfg, cell_m):
+    """(sea, lakes): sea from sea_level_m; lakes from flat_water unless hand.water is off."""
+    h = cfg["hand"]
+    sea = sea_mask(elev, float(h.get("sea_level_m", 0.0)))
+    w = {"detect_flat": True, "min_km2": 0.25, "tolerance_m": 0.01, **(h.get("water") or {})}
+    if not w["detect_flat"]:
+        return sea, np.zeros_like(sea)
+    lakes = flat_water(elev, cell_m, float(w["min_km2"]), float(w["tolerance_m"])) & ~sea
+    return sea, lakes
+
+
 # ---------- elevation ----------
 
 def slope_pct(elev, cell_m, smooth_px=1.5):
@@ -191,12 +224,12 @@ def slope_pct(elev, cell_m, smooth_px=1.5):
 def make_elevation(cfg, ctx, run_dir, refresh):
     area, grid, elev, hill = ctx["area"], ctx["grid"], ctx["elev"], ctx["hill"]
     e, mcfg = cfg["elevation"], cfg["render"]["elevation"]
-    sea = sea_mask(elev, float(cfg["hand"].get("sea_level_m", 0.0)))
+    sea, lakes = water_masks(elev, cfg, grid.cell_m)
+    sea = sea | lakes                       # both painted as water and kept out of the floor
     slope = slope_pct(elev, grid.cell_m, float(e.get("slope_smooth_px", 1.5)))
     edges = [float(v) for v in e["class_edges_m"]]
-    colors = mcfg["colors"]
-    from matplotlib.colors import LinearSegmentedColormap
-    cmap = LinearSegmentedColormap.from_list("land", colors, N=256)
+    from .colors import cmap_from
+    cmap = cmap_from(cfg, mcfg["colors"])          # list, colormap name or palette spec
     norm = BoundaryNorm(edges, cmap.N, extend="max")
     floor = _floor_mask(elev, area) & ~sea
     sedges = [float(v) for v in e["slope_edges_pct"]]
@@ -204,7 +237,7 @@ def make_elevation(cfg, ctx, run_dir, refresh):
     counts = [int(((slope >= lo) & (slope < hi) & floor).sum()) for lo, hi in zip(sb[:-1], sb[1:])]
     total = max(sum(counts), 1)
     shares = [100 * c / total for c in counts]
-    scmap = colormaps[mcfg.get("slope_colormap", "YlOrBr")]
+    scmap = cmap_from(cfg, mcfg.get("slope_colormap", "YlOrBr"))
     scols = [scmap(0.15 + 0.8 * i / max(len(shares) - 1, 1)) for i in range(len(shares))]
     flat_pct = float(e.get("report_below_pct", 1))
     flat_share = 100 * float(((slope < flat_pct) & floor).sum()) / total
@@ -258,10 +291,18 @@ def make_elevation(cfg, ctx, run_dir, refresh):
 
 # ---------- HAND ----------
 
-def make_hand(cfg, ctx, run_dir, refresh):
-    area, grid, elev, hill = ctx["area"], ctx["grid"], ctx["elev"], ctx["hill"]
-    h, mcfg = cfg["hand"], cfg["render"]["hand"]
-    sea = sea_mask(elev, float(h.get("sea_level_m", 0.0)))
+def hand_fields(cfg, ctx):
+    """HAND and its masks on the valley grid, computed once per run and shared by the
+    hand and depth maps: {hand, sea, sea_only, lakes, off_map, streams, routing, burned}."""
+    if ctx.get("_hand") is not None:
+        return ctx["_hand"]
+    h = cfg["hand"]
+    if float(h.get("buffer_km", 0) or 0) > 0:
+        ctx["_hand"] = _hand_buffered(cfg, ctx, float(h["buffer_km"]))
+        return ctx["_hand"]
+    grid, elev = ctx["grid"], ctx["elev"]
+    sea_only, lakes = water_masks(elev, cfg, grid.cell_m)
+    sea = sea_only | lakes                  # water: an outlet for routing, painted as water
     rivers = ctx.get("rivers")
     burned = np.zeros(grid.shape, bool)
     route_elev = elev
@@ -272,10 +313,62 @@ def make_hand(cfg, ctx, run_dir, refresh):
           + (f"; rivers burned {h['burn_m']} m into {int(burned.sum()):,} cells" if burned.any() else ""))
     routing = hydro.route(route_elev, grid.cell_m, sea)
     streams = (routing["acc_km2"] >= float(h["stream_threshold_km2"])) & ~sea
-    hand = hydro.hand(elev, routing, streams, sea)
+    hand, off_map = hydro.hand(elev, routing, streams, sea)
+    if lakes.any():
+        print(f"      lakes and lagoons (flat water): {lakes.sum() * grid.cell_m ** 2 / 1e6:,.1f} km²")
+    if off_map.any():
+        print(f"      drains off the map before a river (left blank): "
+              f"{off_map.sum() * grid.cell_m ** 2 / 1e6:,.1f} km²")
+    ctx["_hand"] = {"hand": hand, "sea": sea, "sea_only": sea_only, "lakes": lakes,
+                    "off_map": off_map, "streams": streams, "routing": routing, "burned": burned}
+    return ctx["_hand"]
+
+
+def _hand_buffered(cfg, ctx, buffer_km):
+    """HAND routed on the area grown by buffer_km on every side, then cut back to the area.
+    In a small box much of the land drains out of the box before it reaches a river; with the
+    buffer, the rivers just outside count and that land gets a height above them."""
+    import math
+    from .dem import get_dem
+    area, grid = ctx["area"], ctx["grid"]
+    lat = (area["south"] + area["north"]) / 2
+    dlat, dlon = buffer_km / 110.57, buffer_km / (111.32 * math.cos(math.radians(lat)))
+    big = {**area, "area_id": f"{area['area_id']}_BUF{buffer_km:g}KM",
+           "west": area["west"] - dlon, "east": area["east"] + dlon,
+           "south": area["south"] - dlat, "north": area["north"] + dlat}
+    bgrid = area_grid(big, cfg["hand"]["resolution_m"])
+    belev, src, _ = get_dem(cfg, big, bgrid)
+    ctx.setdefault("_extra_dem_sources", []).extend(src)
+    print(f"      HAND routed on the area plus {buffer_km:g} km on every side")
+    sub = {**ctx, "grid": bgrid, "elev": belev, "_hand": None}
+    cfg_nobuf = {**cfg, "hand": {**cfg["hand"], "buffer_km": 0}}
+    hf = hand_fields(cfg_nobuf, sub)
+
+    def cut(a, as_bool=False):
+        v = to_grid(np.asarray(a, "float32"), grid, "nearest", src_transform=bgrid.transform,
+                    src_crs=bgrid.crs)
+        return (np.nan_to_num(v) > 0.5) if as_bool else v
+    out = {k: cut(hf[k], True) for k in ("sea", "sea_only", "lakes", "off_map", "streams",
+                                          "burned")}
+    out["hand"] = cut(hf["hand"])
+    out["routing"] = {"acc_km2": cut(hf["routing"]["acc_km2"])}
+    out["buffer_km"] = buffer_km
+    print(f"      in the area itself: {out['off_map'].sum() * grid.cell_m ** 2 / 1e6:,.1f} km² "
+          "drain off the buffered map (left blank); the lines above are for the buffered area")
+    return out
+
+
+def make_hand(cfg, ctx, run_dir, refresh):
+    area, grid, elev, hill = ctx["area"], ctx["grid"], ctx["elev"], ctx["hill"]
+    h, mcfg = cfg["hand"], cfg["render"]["hand"]
+    hf = hand_fields(cfg, ctx)
+    hand, sea, sea_only, lakes = hf["hand"], hf["sea"], hf["sea_only"], hf["lakes"]
+    off_map, streams, routing, burned = hf["off_map"], hf["streams"], hf["routing"], hf["burned"]
+    rivers = ctx.get("rivers")
 
     edges = [float(v) for v in h["class_edges_m"]]
-    cmap = colormaps[mcfg["colormap"]]
+    from .colors import cmap_from
+    cmap = cmap_from(cfg, mcfg["colormap"])
     norm = BoundaryNorm(edges, cmap.N, extend="max")
     floor = _floor_mask(elev, area) & ~sea & np.isfinite(hand)
     cell_km2 = grid.cell_m ** 2 / 1e6
@@ -292,7 +385,7 @@ def make_hand(cfg, ctx, run_dir, refresh):
              "subtitle": f"{area['subtitle']} · Height above the nearest river",
              "scale_label": "Height above the nearest river (m)", "fmt": "{:g}",
              "extend": "max", "ticks": edges,
-             "credits": _credits(cfg, "hand", ctx)}
+             "credits": _hand_note(area) + _credits(cfg, "hand", ctx)}
     aid = area["area_id"]
     shown = np.where(sea, np.nan, hand)
     outs = render_poster(grid, shown, cmap, norm, hill, texts, cfg["render"],
@@ -306,7 +399,9 @@ def make_hand(cfg, ctx, run_dir, refresh):
                                ("hand_m", hand),
                                ("upstream_area_km2", routing["acc_km2"]),
                                ("stream", streams.astype("float32")),
-                               ("sea", sea.astype("float32"))]))
+                               ("sea", sea_only.astype("float32")),
+                               ("lake", lakes.astype("float32")),
+                               ("off_map", off_map.astype("float32"))]))
     web.add_layer(ctx, cfg, _valley_view(ctx, cfg), {
         "id": "hand", "label": "Height above the river", "subtitle": texts["subtitle"],
         "data": shown, "cmap": cmap, "norm": norm, "mask_color": (sea, cfg["render"]["sea_color"]),
@@ -332,7 +427,12 @@ def make_hand(cfg, ctx, run_dir, refresh):
     rec = {"resolution_m": grid.cell_m, "stream_threshold_km2": float(h["stream_threshold_km2"]),
            "burn_m": float(h.get("burn_m", 0)) if burned.any() else 0.0,
            "burned_cells": int(burned.sum()), "sea_level_m": float(h.get("sea_level_m", 0.0)),
-           "sea_cells": int(sea.sum()), "stream_cells": int(streams.sum()),
+           "sea_cells": int(sea_only.sum()), "lake_cells": int(lakes.sum()),
+           "lake_km2": round(float(lakes.sum()) * cell_km2, 2),
+           "off_map_cells": int(off_map.sum()), "buffer_km": float(h.get("buffer_km", 0) or 0),
+           "water_detection": {"detect_flat": True, "min_km2": 0.25, "tolerance_m": 0.01,
+                               **(h.get("water") or {})},
+           "stream_cells": int(streams.sum()),
            "class_edges_m": edges,
            f"share_of_floor_below_{low_m:g}m_pct": round(low_share, 2),
            "floor_km2": round(total * cell_km2, 2),
@@ -368,7 +468,8 @@ def make_rain(cfg, ctx, run_dir, refresh):
         pct = 100 * target / normal
     span = float(mcfg["limit_pct"])
     norm = TwoSlopeNorm(100.0, max(0.0, 100 - span), 100 + span)
-    cmap = colormaps[mcfg["colormap"]]
+    from .colors import cmap_from
+    cmap = cmap_from(cfg, mcfg["colormap"])
     without = f" without {year}" if excl else ""
     texts = {"title": region["title"],
              "subtitle": f"{region['subtitle']} · Rain, {months_label(used)} {year} vs "
@@ -464,7 +565,8 @@ def make_storm(cfg, ctx, run_dir, refresh):
                      "event_name": ev["name"] if ev else ""})
 
     vmax = mcfg.get("limit_mm") or float(np.nanpercentile(total, 99))
-    cmap, norm = colormaps[mcfg["colormap"]], Normalize(0, vmax)
+    from .colors import cmap_from
+    cmap, norm = cmap_from(cfg, mcfg["colormap"]), Normalize(0, vmax)
     names = names_label(ev["name"] for ev in events)
     when = events_when(events)
     month_word = names_label(calendar.month_name[m] for m in months)
@@ -597,3 +699,8 @@ def make_image(cfg, ctx, run_dir, refresh):
 
 
 MAKERS = {"elevation": make_elevation, "hand": make_hand, "rain": make_rain, "storm": make_storm, "image": make_image}
+
+from . import depth  # noqa: E402  (depth uses the helpers above)
+from . import floor  # noqa: E402
+MAKERS["depth"] = depth.make_depth
+MAKERS["floor"] = floor.make_floor

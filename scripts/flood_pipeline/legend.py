@@ -50,21 +50,24 @@ def add_scale_bar(ax, extent, scfg, text_color, box_color):
                                     facecolor=color, edgecolor=text_color, linewidth=0.5,
                                     zorder=6))
     label = f"{length / 1000:g} km" if length >= 1000 else f"{length:g} m"
-    for xv, txt in ((x0, "0"), (x0 + length, label)):
-        ax.text(xv, y0 + bar_h * 2, txt, color=text_color, fontsize=7, ha="center",
+    # labels end at the bar ends (0 left-aligned, the length right-aligned), so a long label
+    # such as "10 km" stays inside the box instead of hanging past its right edge
+    for xv, txt, ha in ((x0, "0", "left"), (x0 + length, label, "right")):
+        ax.text(xv, y0 + bar_h * 2, txt, color=text_color, fontsize=7, ha=ha,
                 va="bottom", zorder=6)
 
 
-def add_north_star(ax, ncfg, light, dark, box_color):
-    """Four-point compass star with N, top-right of the map.
-    The map is in UTM, so grid north is used (within ~1 degree of true north here)."""
-    size = ncfg.get("size", 0.09)                        # share of map width
-    star = ax.inset_axes([0.97 - size, 0.97 - size * 1.35, size, size * 1.35])
+STAR_PLACEMENTS = ("header", "map")
+
+
+def _draw_star(star, light, dark, box_color, disc=True):
+    """Four-point compass star with N into an axes of 2.6 x 3.5 shape."""
     star.set_xlim(-1.3, 1.3)
     star.set_ylim(-1.3, 2.2)
     star.set_aspect("equal")
     star.set_axis_off()
-    star.add_patch(Circle((0, 0), 1.25, facecolor=box_color, edgecolor="none", alpha=0.6))
+    if disc:
+        star.add_patch(Circle((0, 0), 1.25, facecolor=box_color, edgecolor="none", alpha=0.6))
     long, short = 1.0, 0.22
     # each point is split into a lit half and a shaded half, like the contours
     for angle in (0, 90, 180, 270):
@@ -79,6 +82,29 @@ def add_north_star(ax, ncfg, light, dark, box_color):
     star.text(0, 1.45, "N", ha="center", va="bottom", color=light, fontsize=9,
               fontweight="bold")
     return star
+
+
+def add_north_star(ax, ncfg, light, dark, box_color, header_in=None):
+    """North star, grid north (the map is in UTM; within ~1 degree of true north here).
+    placement header (default): right end of the title band, off the map, so it never
+    hides land or water; map: top-right corner inside the map, on a disc."""
+    size = ncfg.get("size", 0.09)                        # share of map width
+    pos, fig = ax.get_position(), ax.figure
+    fw, fh = fig.get_figwidth(), fig.get_figheight()
+    if ncfg.get("placement", "header") == "header" and header_in:
+        h_in = min(header_in * 0.8, size * fw * 3.5 / 2.6)   # fit the band
+        w_in = h_in * 2.6 / 3.5
+        x = 0.97 - w_in / fw
+        y = 1 - (header_in + h_in) / 2 / fh               # centred in the band
+        return _draw_star(fig.add_axes([x, y, w_in / fw, h_in / fh]), light, dark,
+                          box_color, disc=False)
+    # the box keeps the star's 2.6 x 3.5 shape in inches, whatever the map's proportions;
+    # same margin (in inches) from the top as from the right
+    w_in, h_in = pos.width * fw, pos.height * fh
+    h = size * (3.5 / 2.6) * w_in / h_in
+    margin_y = 0.03 * w_in / h_in
+    return _draw_star(ax.inset_axes([0.97 - size, 1 - margin_y - h, size, h]), light, dark,
+                      box_color)
 
 
 def add_swatch_key(fig, items, heading, text_color, edge_color, fig_h, footer_in,

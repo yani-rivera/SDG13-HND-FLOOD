@@ -9,3 +9,10 @@ pyogrio>=0.7           # reading HydroRIVERS, writing the GeoPackage
 # satellite view from Microsoft Planetary Computer (pure Python)
 pystac-client>=0.7
 planetary-computer>=1.0
+# palettes (same module as SDG11-TANAKA-STYLE): scientific colour maps, colour-blind checks
+cmcrameri>=2.0
+cmocean>=4.0
+colorcet>=3.0
+palettable>=3.3
+colorspacious>=1.1
+pandas>=2.0          # reading the Google buildings CSV in chunks

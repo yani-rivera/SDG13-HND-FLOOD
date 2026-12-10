@@ -50,8 +50,24 @@ or the same CHIRPS series read from its dry tail and from its wet tail).
 | `elevation_<area>.tif` | bands `elevation_m`, `slope_pct` |
 | `elevation_<area>_slope.csv` | `slope_min_pct, slope_max_pct, area_km2, share_of_floor_pct` (valley floor) |
 | `hand_<area>.png` | poster: height above the nearest river |
-| `hand_<area>.tif` | bands `elevation_m`, `hand_m`, `upstream_area_km2`, `stream` (1/0), `sea` (1/0) |
+| `hand_<area>.tif` | bands `elevation_m`, `hand_m`, `upstream_area_km2`, `stream` (1/0), `sea` (1/0), `lake` (1/0), `off_map` (1/0: drains off the map, no HAND) |
 | `hand_<area>_classes.csv` | `hand_min_m, hand_max_m, area_km2, share_of_floor_pct` (valley floor; empty max = open top class) |
+| `depth_<area>_<event>.png` | poster: estimated water depth after the event, from an observed flood outline |
+| `depth_<area>_<event>.tif` | bands `depth_m`, `water_level_m`, `flood_observed` (1/0), `shore` (1/0: shore cells used), `mapped` (1/0: inside the outline's area of interest), `hand_m` |
+| `depth_<area>_<event>_classes.csv` | `depth_min_m, depth_max_m, area_km2, share_of_flooded_pct` |
+| `depth_<area>_<event>_by_hand.csv` | `hand_min_m, hand_max_m, land_km2, flooded_km2, flooded_share_pct` (observed water against HAND, mapped land only) |
+| `compare_<area>_<first>_<second>.png` | poster: water after two events compared (first only, both, second only), where both outlines were mapped |
+| `compare_<area>_<first>_<second>.tif` | band `class_0dry_1first_2both_3second` (NaN = not mapped both times, or permanent water) |
+| `compare_<area>_<first>_<second>.csv` | `class, event_ids, area_km2` (`first_only`, `both`, `second_only`, `dry`, `not_compared`) |
+| `floor_<area>.png` | poster: how high to raise the floor (deepest water seen + freeboard, or a low-land minimum from HAND) |
+| `floor_<area>.tif` | bands `raise_m`, `max_observed_depth_m`, `deepest_event_1based`, `source_0none_1water_2lowland`, `hand_m` |
+| `floor_<area>_classes.csv` | `class, area_km2, from_observed_water_km2, from_low_land_km2` |
+| `floor_<area>.html` | interactive page: freeboard slider, low-land rule on/off, tap to read; several joined with `scripts/floor_pages.py` |
+| `buildings_<area>.png` | poster: 3D hexagons, height = a ratio (default: storms that left its buildings under water / storms whose outline covered them), colour = raise of the deepest quarter; reported places as named dots |
+| `buildings_<area>_counts.csv` | `source, measure, item, buildings`: per source (`estimate`, `reported`) the count by floor class, under water / not mapped per storm, and reported places by category |
+| `buildings_<area>_reported.csv` | one row per reported place (OpenStreetMap): `name, category, osm_tag, osm_id, lon, lat, raise_m, floor_class, max_depth_m, deepest_event, under_water_<event>…, storms_under_water_of_mapped, hand_m, read_at`. ODbL 1.0, © OpenStreetMap contributors |
+| `buildings_<area>_by_area.csv` | per municipality (part inside the box): `area, buildings_in_box, need_higher_floor, pct_of_area_buildings, pct_of_all_that_need_it, under_water_in_any_storm, pct_under_water, chance_pct_storms_under_water_of_mapped, reported_places, reported_need_higher_floor, reported_under_water` |
+| `buildings_<area>.gpkg` | layers `reported` (as the CSV; ODbL) and `estimate` (one point per building centre with its values, including `storms_under_water` and `storms_mapped`; ODbL for OpenStreetMap, CC BY 4.0 for Google) |
 | `storm_<region>.png` | poster: total rain of the storm event(s) |
 | `storm_<region>.tif` | bands `storm_total_mm`, `normal_month_mm`, `storm_pct_of_normal_month` |
 | `storm_<area>_daily.csv` | `date, rain_mm, event_id` (valley floor; empty `event_id` = not a storm day) |

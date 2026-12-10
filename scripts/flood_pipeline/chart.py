@@ -99,7 +99,8 @@ def daily(ax, rows, color, event_color, mm_label="Rain (mm per day)"):
 
 
 def classes(ax, edges, shares_pct, colors, color, unit="m",
-            title="Valley floor by height above the nearest river"):
+            title="Valley floor by height above the nearest river",
+            ylabel="Share of valley floor (%)"):
     """Share of the valley floor in each class (height above the nearest river, slope)."""
     labels = [f"{edges[i]:g}–{edges[i + 1]:g}" for i in range(len(edges) - 1)] + [f">{edges[-1]:g}"]
     x = np.arange(len(labels))
@@ -108,6 +109,36 @@ def classes(ax, edges, shares_pct, colors, color, unit="m",
         ax.text(xi, v, f"{v:.0f}%", color=color, fontsize=6.5, ha="center", va="bottom")
     ax.set_xticks(x, [f"{lab}{' ' if unit != '%' else ''}{unit}" for lab in labels])
     ax.set_ylim(0, max(max(shares_pct), 1) * 1.25)
-    ax.set_ylabel("Share of valley floor (%)", color=color, fontsize=7, labelpad=2)
+    ax.set_ylabel(ylabel, color=color, fontsize=7, labelpad=2)
     _style(ax, color)
     return title
+
+
+def pct(part, whole):
+    """A share as text: 17%, 0.4% (small ones keep a decimal), <0.1%."""
+    if not whole:
+        return "–"
+    p = 100 * float(part) / float(whole)
+    if p == 0:
+        return "0%"
+    if p < 0.1:
+        return "<0.1%"
+    if p >= 99.5 and part < whole:        # never round "almost all" up to 100%
+        return ">99%"
+    return f"{p:.1f}%" if p < 10 else f"{p:.0f}%"
+
+
+def bars(ax, labels, values, colors, color, ylabel, fmt="{:,.0f}", total=None):
+    """Plain labelled bars (e.g. km² per class of a categorical map). With total, each label
+    also gives the bar's share of it ("27,814 · 7%")."""
+    x = np.arange(len(labels))
+    ax.bar(x, values, width=0.6, color=colors, edgecolor=color, linewidth=0.3, zorder=2)
+    for xi, v in zip(x, values):
+        txt = fmt.format(v)
+        if total:
+            txt += f" · {pct(v, total)}"
+        ax.text(xi, v, txt, color=color, fontsize=6.5, ha="center", va="bottom")
+    ax.set_xticks(x, labels)
+    ax.set_ylim(0, max(max(values), 1) * 1.25)
+    ax.set_ylabel(ylabel, color=color, fontsize=7, labelpad=2)
+    _style(ax, color)

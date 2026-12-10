@@ -6,6 +6,230 @@
 
 
 
+## 0.18.1
+
+Added
+- `release.py --product flood | floor | both | all`: two packs and Zenodo records per valley,
+  the flood profile and "Above the water" (default both); each takes the newest run with its
+  maps. One licence per file in the README and manifest: OpenStreetMap place tables stay ODbL.
+
+## 0.18.0
+
+Added
+- Palettes: the palettes module of SDG11-TANAKA-STYLE (scientific colour maps, CARTO,
+  ColorBrewer, Tol, Okabe-Ito, your saved palettes in `catalogs/palettes_custom.yaml`,
+  colour-blind and greyscale checks) with `scripts/palettes_cli.py`. Every map's colours take a
+  palette spec (`crameri:oslo`, `custom:arrecife`, `{spec, ramp_range, reverse}`); lists and
+  matplotlib names still work; palettes that ask to be cited are credited on the poster.
+- Themes: `render.theme` night | paper | dark, own themes in `config/themes.yaml`,
+  `render.theme_overrides`. A theme sets the frame, the map ground, the relief (light
+  highlights on dark maps), sea, rivers, and dry / not-mapped land.
+- Buildings by municipality (`buildings.by_area`): `buildings_<area>_by_area.csv` with the share
+  of each municipality's buildings that need a higher floor and its share of the valley's
+  total; the buildings poster graph shows one bar per municipality.
+- Percentages: buildings poster heading and bars ("788 · 53%"), floor poster bars (share of
+  the area); "almost all" is never rounded up to 100% (">99%").
+
+Changed
+- Palettes on the floor map colour the classes to raise; "no raise" is the theme's dry land.
+
+## 0.17.1
+
+Changed
+- Buildings poster: places the outlines mapped and found dry are flat plates (not left out),
+  so "we looked, no water" differs from "never mapped"; the colour is the raise of the deepest
+  quarter of the buildings that need one (cream hexagons next to tall ones no longer happen);
+  reported places are filled dots where a storm put them under water and rings where the raise
+  comes only from the low-land (HAND) rule.
+
+## 0.17.0
+
+Changed
+- Buildings poster: each hexagon's height is now a ratio, so cities and villages compare fairly.
+  Default `chance`: storms that left its buildings under water / storms whose outline covered
+  them; also `mean_raise` (raise per building), `share`, or `count` (the old height). Colour is
+  the raise of the deepest quarter (75th percentile) instead of the median, so deep homes do
+  not vanish behind shallow ones. `min_buildings` defaults to 10. Hexagons no outline covered
+  are left out under `chance`.
+
+Added
+- `depth.events[].storm`: outlines of the same storm (e.g. Sara on two dates) count once.
+- Per building: `storms_under_water` and `storms_mapped` (GeoPackage), and
+  `storms_under_water_of_mapped` in the reported places CSV.
+
+## 0.16.2
+
+Fixed
+- Long graph headings were cut off at both sides (the Sula buildings poster): they now break
+  at " · " and wrap, with smaller type past two lines, and the graph gets shorter to make room.
+- Reported places on the buildings poster have a dark ring, so they show on light hexagons;
+  the place types in the heading go from most to fewest.
+
+## 0.16.1
+
+Changed
+- `buildings.estimate` also reads an OpenStreetMap `.osm.pbf` (every `building=*`), so the
+  count and the reported places can both come from the Geofabrik extract; the template uses it.
+
+Added
+- `osm_extract.py`: reads the date of the data from the `.pbf` header (no extra package). Each
+  run prints it, writes it into the credits and records it in the provenance with the SHA-256,
+  so a newer extract under the same name is picked up and recorded.
+
+## 0.16.0
+
+Added
+- Buildings on the floor map (`buildings:` block, optional): estimate footprints (Google Open
+  Buildings v3, CSV or any vector file, confidence filter) are counted by floor class and per
+  storm; reported places from OpenStreetMap (.osm.pbf or .gpkg; schools, health, emergency,
+  worship, market, community) are listed one by one, read at the worst cell of their footprint.
+  Outputs `buildings_<area>_counts.csv`, `buildings_<area>_reported.csv`, `buildings_<area>.gpkg`
+  and the poster `buildings_<area>.png`: 3D hexagons over the relief, reported places as named
+  dots. Both sources need an `origin`; the config check stops early without one.
+- `render_poster(..., overlay=)`: a drawing step over the rivers and under the place names.
+
+## 0.15.0
+
+Added
+- `scripts/release.py`: one data pack per area from its newest finished run (or given run
+  folders): outputs, README (file descriptions from OUTPUTS.md, inputs with origin and
+  SHA-256, licence, how to cite, how to rebuild), manifest.csv with SHA-256, a dataset
+  CITATION.cff, the settings used, and Zenodo metadata next to each zip. Inputs are referenced,
+  not copied. `--compact` for scaled 16-bit GeoTIFFs with overviews.
+
+## 0.14.0
+
+Added
+- `floor` map, "Above the water: how high to build the floor": deepest water estimated across
+  the storms plus a freeboard, or a minimum from HAND for low land where no water was seen;
+  poster, GeoTIFF, CSV, viewer layer, report line, and `floor_<area>.html`, an interactive page
+  (freeboard slider, low-land rule on/off, tap or keyboard to read a place; self-contained,
+  CSP with hashes, mobile layout, signature and How to cite).
+- `scripts/floor_pages.py`: joins the floor pages of several runs into one page with a map
+  selector; the freeboard and low-land choice carry over between maps.
+
+Changed
+- Each storm's outline and depth are computed once per run and shared by the depth, compare
+  and floor maps.
+
+Fixed
+- Depth: an outline with water in the box but no real shore crashed the run; it now gives
+  no depth for that water.
+
+## 0.13.0
+
+Added
+- `hand.buffer_km`: HAND is routed on the area grown by this many km on every side, then cut
+  back to the area, so land that drains out of a small box (a close-up such as Choloma) is
+  measured against the rivers just outside instead of left blank. 0 = off (as before). The
+  extra DEM tiles go to provenance.
+
+## 0.12.1
+
+Fixed
+- Comparison map: event labels are used whole ("Water only during Sara", "Water both
+  times", "Water only after Sara"); before, "after" was cut out and "during" labels read
+  wrong. Areas under 10 km² are shown with one decimal.
+- Posters: the footer grows with the credits and the colour key, so a long credit block no
+  longer reaches the graph labels or runs into the key.
+- Locator inset: nearly opaque (`locator.opacity`, default 0.96), so river lines no longer
+  show through it.
+
+## 0.12.0
+
+Added
+- `scripts/new_area.py`: adds an area to catalogs/areas.csv with its box taken from a vector
+  layer (e.g. an EMS area of interest) plus a margin, and its UTM zone; for close-ups such as
+  Choloma. Never overwrites an existing id; checks accents.
+
+## 0.11.1
+
+Added
+- Depth events: `footprint:` (the mapped area is limited to the satellite image footprint,
+  e.g. EMS `imageFootprintA`) and `exclude:` (areas subtracted from the mapped area, e.g.
+  polygons marked "not analysed", with a `where:` filter). Both recorded in provenance.
+
+## 0.11.0
+
+Added
+- `depth.compare: [FIRST, SECOND]`: map of the water after two events (first only, both,
+  second only, dry), only where both outlines were mapped; poster with key and graph,
+  GeoTIFF, CSV, viewer layer, and a line in the report.
+
+## 0.10.2
+
+Fixed
+- Depth poster: the line explaining the grey (outside the outline's area) was missing from
+  the poster credits (it was only in the viewer).
+- Poster footer: a long credit block uses longer lines, so it stays clear of the graph.
+
+## 0.10.1
+
+Fixed
+- Depth: an unzipped package (a folder) as the outline path stopped the map ("Is a
+  directory"). Folders work: one SHA-256 per file actually read goes to provenance.
+
+## 0.10.0
+
+Added
+- `depth` map: estimated water depth after a storm, from a downloaded flood outline (Copernicus
+  EMS, UNOSAT, any polygon or raster; read from .zip packages too, with a layer pattern and
+  attribute filter) and the DEM, by the FwDET method with the waterline taken halfway between
+  wet and dry cells. Optional area of interest: land outside it is grey, not dry. Outputs a
+  poster per event, GeoTIFF, depth classes and observed water against HAND (CSV), a viewer
+  layer, and the outline files with their origin and SHA-256 in provenance and the report.
+- Posters and viewer: `mask_color` takes a list of masks (dry, not mapped, water).
+
+Changed
+- HAND is computed once per run and shared by the hand and depth maps.
+
+## 0.9.4
+
+Added
+- `config/template.yaml` and `scripts/new_config.py`: a config per valley in one command
+  (`python scripts/new_config.py SULA`, `--dem copernicus`, `--events`, `--year`,
+  `--image-dates`). Reads the valley and region from catalogs/areas.csv, lists the FABDEM
+  tiles, fills `dem.origin` from the download record, and checks the result as a run would.
+- `scripts/get_fabdem.py`: FABDEM tiles from the Hugging Face mirror, with a download record.
+
+## 0.9.3
+
+Added
+- Config guard: a key repeated in the same block (e.g. two `report:` blocks) stops the run
+  and names both lines, instead of YAML silently keeping only the last one.
+
+## 0.9.2
+
+Changed
+- North star in the title band, right end (`render.north_star.placement: header`, the new
+  default), so it never hides coast or water. `placement: map` puts it back in the map corner.
+
+## 0.9.1
+
+Fixed
+- Poster footer: credits sit just above the signature line and grow upward, so a longer
+  block (a note, the FABDEM credit) no longer runs over the signature.
+- North star: its box keeps the star's shape in inches, so on tall maps it sits at the
+  top-right corner instead of lower down.
+
+## 0.9.0
+
+Added
+- `dem.source: fabdem`: FABDEM V1-2 (bare earth) from the downloaded zip or tiles, with
+  `dem.origin` required. The run stops unless `report.map_license` keeps FABDEM's
+  CC BY-NC-SA terms and the dem/elevation/hand credits name FABDEM.
+- Lakes and lagoons: flat water in the DEM (`hand.water`) is painted as water, used as an
+  outlet for routing and kept out of the valley-floor graphs; `lake_km2` in provenance.
+- `hand_note` column in areas.csv: a one-line note first in the HAND credits (e.g. levees).
+- `locator.names_catalog` (catalogs/admin_names.csv): names to show when the boundary file
+  has lost its accents.
+- Encoding guard: garbled accents in the config or any catalog stop the run, naming the row.
+
+Fixed
+- HAND: land draining off the map edge before a river read 0 m (blue ticks along the frame);
+  it is now left blank (`off_map` band in the GeoTIFF, `off_map_cells` in provenance).
+- Scale bar: the length label ("10 km") no longer hangs past the box.
+
 ## 0.8.2
 
 Fixed

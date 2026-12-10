@@ -23,7 +23,7 @@ import numpy as np
 from matplotlib.colors import to_rgba
 from PIL import Image
 
-from .render import relief_rgba
+from .render import relief_for
 
 TEMPLATE = Path(__file__).with_name("viewer_template.html")
 DEFAULTS = {"make": True, "max_px": 1600, "value_px": 450, "image_format": "webp",
@@ -110,8 +110,7 @@ def _view(ctx, vid, label, grid, hill, rcfg, places_xy=(), lines=(), box=None):
     k = _stride(grid.shape, int(vc["max_px"]))
     relief = None
     if hill is not None and rcfg.get("hillshade_alpha", 0) > 0:
-        relief = _img_uri(_rgba8(relief_rgba(hill[::k, ::k], float(rcfg["hillshade_alpha"]),
-                                             float(rcfg.get("light_altitude_deg", 45)))), vc)
+        relief = _img_uri(_rgba8(relief_for(hill[::k, ::k], rcfg)), vc)
     rivers = []
     tol = grid.cell_m * k
     if lines:
@@ -174,9 +173,9 @@ def add_layer(ctx, cfg, view, layer):
         rgba = layer["cmap"](layer["norm"](np.ma.masked_invalid(d)))
         rgba[~np.isfinite(d)] = (0, 0, 0, 0)
         mc = layer.get("mask_color")
-        if mc is not None:
-            m = np.asarray(mc[0], bool)[::k, ::k]
-            rgba[m] = to_rgba(mc[1])
+        for mk, col in (mc if isinstance(mc, list) else ([mc] if mc is not None else [])):
+            m = np.asarray(mk, bool)[::k, ::k]
+            rgba[m] = to_rgba(col)
         rgba = _rgba8(rgba)
     lg = layer.get("legend")
     legend = None

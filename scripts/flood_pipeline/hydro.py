@@ -143,6 +143,23 @@ def _hand(z, down, stream, order):
     return z - ref
 
 
+@njit(cache=True)
+def _off_map(down, stream, coast, order):
+    """True where the water leaves the grid at its edge before it reaches a stream, the sea
+    or a lake: the river it reaches is off the map, so its height above it is unknown."""
+    n = down.size
+    out = np.zeros(n, dtype=np.bool_)
+    for t in range(order.size - 1, -1, -1):
+        i = order[t]
+        if stream[i]:
+            out[i] = False
+        elif down[i] < 0:
+            out[i] = not coast[i]
+        else:
+            out[i] = out[down[i]]
+    return out
+
+
 def route(elev, cell_m, nodata=None):
     """Fill, flow directions and accumulation.
     Returns dict: filled (m), down (flat index, -1 outlet), acc_km2, order."""
@@ -158,12 +175,16 @@ def route(elev, cell_m, nodata=None):
 
 
 def hand(elev, routing, streams, nodata=None):
-    """HAND in metres (0 on streams, NaN on no data). Negative values from depressions
-    in the original DEM are set to 0."""
+    """HAND in metres (0 on streams, NaN on no data and where the water leaves the map at
+    its edge before reaching a stream). Negative values from depressions in the original DEM
+    are set to 0. Returns (hand, off_map mask)."""
+    from scipy import ndimage
     z = np.asarray(elev, dtype="float64")
-    h = _hand(z.ravel(), routing["down"], np.asarray(streams, bool).ravel(),
-              routing["order"]).reshape(z.shape)
+    st = np.asarray(streams, bool).ravel()
+    h = _hand(z.ravel(), routing["down"], st, routing["order"]).reshape(z.shape)
     h = np.clip(h, 0, None)
-    if nodata is not None:
-        h[np.asarray(nodata, bool)] = np.nan
-    return h
+    nod = np.zeros(z.shape, bool) if nodata is None else np.asarray(nodata, bool)
+    coast = ndimage.binary_dilation(nod, np.ones((3, 3), bool)) & ~nod   # land next to water
+    off = _off_map(routing["down"], st, coast.ravel(), routing["order"]).reshape(z.shape) & ~nod
+    h[nod | off] = np.nan
+    return h, off

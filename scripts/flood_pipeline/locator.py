@@ -81,6 +81,12 @@ def locator_config(cfg):
         if not {"name", "lon", "lat"} <= set(p):
             raise ValueError("locator.places: each place needs name, lon and lat")
     lc["_path"] = str(path)
+    nc = lc.get("names_catalog")
+    if nc:
+        npath = resolve(cfg, nc)
+        if not Path(npath).exists():
+            raise ValueError(f"locator.names_catalog: file not found: {npath}")
+        lc["_names_path"] = str(npath)
     return lc
 
 
@@ -107,6 +113,25 @@ def _transform_geoms(geoms, src_crs, dst_crs):
     return shapely.set_coordinates(np.array(geoms, dtype=object).copy(), np.column_stack([x, y]))
 
 
+def _display_names(lc):
+    """Optional catalog of names to show instead of the file's (e.g. the file has 'Cortes',
+    the map shows 'Cortés'): CSV with columns name_in_file,name_shown. Matching of
+    locator.highlight still uses the names as they are in the file."""
+    path = lc.get("_names_path")
+    if not path:
+        return {}
+    import csv
+    from .config import check_text
+    out = {}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            check_text(row, Path(path).name)
+            a, b = (row.get("name_in_file") or "").strip(), (row.get("name_shown") or "").strip()
+            if a and b:
+                out[a] = b
+    return out
+
+
 def load_boundaries(lc, crs):
     """Read the boundary file into the map CRS. Returns dict with geoms, names, country."""
     import pyogrio
@@ -122,12 +147,14 @@ def load_boundaries(lc, crs):
     src_crs = meta.get("crs") or "EPSG:4326"
     geoms = _transform_geoms(geoms, src_crs, crs)
     names = [str(v) for v in fields[names_avail.index(nf)]] if nf else [""] * len(geoms)
+    shown = _display_names(lc)
+    labels = [shown.get(n, n) for n in names]
     country = shapely.union_all(geoms)
     x0, _, x1, _ = country.bounds
     tol = (x1 - x0) * float(lc["simplify_frac"])
     return {"geoms": shapely.simplify(geoms, tol, preserve_topology=True),
             "country": shapely.simplify(country, tol, preserve_topology=True),
-            "names": names, "name_field": nf, "crs": crs}
+            "names": names, "labels": labels, "name_field": nf, "crs": crs}
 
 
 def view_extent(bnd, lc, crs):
@@ -157,7 +184,9 @@ def pick_highlight(bnd, lc, frame):
         return [int(i) for i in np.flatnonzero(part / land >= share)]
     if hl != "auto":
         wanted = {h.casefold() for h in ([hl] if isinstance(hl, str) else hl)}
-        idx = [i for i, n in enumerate(bnd["names"]) if n.casefold() in wanted]
+        labels = bnd.get("labels", bnd["names"])
+        idx = [i for i, n in enumerate(bnd["names"])
+               if n.casefold() in wanted or labels[i].casefold() in wanted]
         if not idx:
             raise ValueError(f"locator.highlight {hl!r}: no match in "
                              f"{bnd['name_field']}; names are {sorted(set(bnd['names']))}")
@@ -207,7 +236,8 @@ def draw_locator(ax, bnd, lc, frame_bounds, area, ink, paper, fontsize=6.0, box=
     for s in ax.spines.values():
         s.set_visible(False)
     ax.set_facecolor(paper if box else "none")
-    ax.patch.set_alpha(0.78 if box else 0)
+    # nearly opaque: map lines (rivers) must not show through the inset
+    ax.patch.set_alpha(float(lc.get("opacity", 0.96)) if box else 0)
 
     hl = pick_highlight(bnd, lc, frame)
     for i, g in enumerate(bnd["geoms"]):
@@ -230,7 +260,7 @@ def draw_locator(ax, bnd, lc, frame_bounds, area, ink, paper, fontsize=6.0, box=
                             edgecolor=ink, linewidth=0.6, zorder=5))
 
     if lc.get("label_highlight", True) and hl and bnd["name_field"]:
-        names = [bnd["names"][i] for i in hl]
+        names = [bnd.get("labels", bnd["names"])[i] for i in hl]
         # in the strip under the country, two names a line, so it never leaves the box
         lines = [" · ".join(names[k:k + 2]) for k in range(0, len(names), 2)]
         ax.text((x0 + x1) / 2, y0 - pad - band / 2, "\n".join(lines), ha="center",
@@ -244,7 +274,7 @@ def draw_locator(ax, bnd, lc, frame_bounds, area, ink, paper, fontsize=6.0, box=
             ax.plot(x, y, "o", ms=fontsize * 0.4, color=ink, zorder=6)
             ax.text(x, y - 0.025 * view_w, str(p["name"]), ha="center", va="top",
                     color=ink, fontsize=fontsize * 0.85, zorder=6)
-    return {"highlight": [bnd["names"][i] for i in hl]}
+    return {"highlight": [bnd.get("labels", bnd["names"])[i] for i in hl]}
 
 
 def add_inset(map_ax, bnd, lc, frame_bounds, area, ink, paper):

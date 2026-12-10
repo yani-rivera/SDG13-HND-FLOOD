@@ -30,7 +30,8 @@ BODY, SMALL, HEAD = 9, 7.5, 12
 TITLES = {"elevation": "Height above sea level", "hand": "Height above the nearest river",
           "ndvi": "Vegetation (NDVI)", "rain": "Rain against the normal",
           "temperature": "Temperature", "storm": "Storm rain",
-          "image": "Satellite view"}
+          "image": "Satellite view", "depth": "Water depth after the storm",
+          "compare": "Water after two storms", "floor": "How high to build"}
 SERIES = {"flood_pipeline": "flood series", "drought_pipeline": "drought series"}
 # used when a block's `credit:` line is missing from the config
 DEFAULT_CREDITS = {
@@ -216,6 +217,36 @@ def findings(maps):
                               f"valley in {s.get('storm_days_used', 0)} days, "
                               f"{_pct(s.get('valley_pct_of_normal_month'))} of a normal "
                               f"{_months(s.get('normal_months'))}."))
+    dp = maps.get("depth")
+    if dp:
+        for ev in _list(dp.get("events")):
+            ev = _dict(ev)
+            out.append((f"Water ({ev.get('id')})",           # short: the label column is narrow
+                        f"{ev.get('with_depth_km2', 0):,.0f} km² under water with an estimated "
+                        f"depth; median {ev.get('depth_median_m')} m, 9 in 10 cells under "
+                        f"{ev.get('depth_p90_m')} m; "
+                        + (f"{_pct(ev.get('flooded_share_below_2m_hand_pct'))} of the water lay "
+                           f"less than 2 m above a river." if ev.get(
+                               'flooded_share_below_2m_hand_pct') is not None else "")))
+    cp = _dict((dp or {}).get("compare"))
+    if cp:
+        out.append((f"{cp.get('first')} and {cp.get('second')}",
+                    f"{cp.get('both_km2', 0):,.0f} km² under water after both; "
+                    f"{cp.get('first_only_km2', 0):,.0f} km² after {cp.get('first')} only, "
+                    f"{cp.get('second_only_km2', 0):,.0f} km² after {cp.get('second')} only"
+                    + (f"; {_pct(cp.get('share_of_first_again_after_second_pct'))} of the water "
+                       f"after {cp.get('first')} was there again after {cp.get('second')}"
+                       if cp.get('share_of_first_again_after_second_pct') is not None else "")
+                    + " (only where both outlines were mapped)."))
+    fl = maps.get("floor")
+    if fl:
+        cl = _dict(fl.get("classes_km2"))
+        raise_km2 = sum(float(v) for k, v in cl.items() if k != "No raise")
+        out.append(("Floor height", f"{raise_km2:,.1f} km² where the storms "
+                    f"{', '.join(map(str, _list(fl.get('events'))))} say raise the floor "
+                    f"(freeboard {fl.get('freeboard_m')} m); "
+                    f"{fl.get('from_low_land_km2', 0):,.1f} km² of it from low land where no "
+                    "water was seen. Guidance, not a building code."))
     i = maps.get("image")
     if i:
         d = i.get("dates") or []
@@ -301,10 +332,14 @@ def build_report(record, cfg, run_dir):
 
         doc.heading("Where the data came from")
         dem = c.get("dem", {})
+        relief_what = {"local": str(dem.get("local_path")),
+                       "fabdem": f"FABDEM {dem.get('fabdem_version', 'V1-2')} tiles from "
+                                 f"{dem.get('fabdem_dir', 'data/local/fabdem')}"}
         doc.rows([("Relief", f"{dem.get('source')}: "
-                             + (str(dem.get("local_path")) if dem.get("source") == "local"
-                                else "Copernicus DEM GLO-30 tiles (AWS open data)")),
-                  ("Relief files", f"{len(_list(maps.get('relief', {}).get('sources')))} file(s)")])
+                             + relief_what.get(dem.get("source"),
+                                               "Copernicus DEM GLO-30 tiles (AWS open data)")),
+                  ("Relief files", f"{len(_list(maps.get('relief', {}).get('sources')))} file(s)")]
+                 + (_origin_rows(dem.get("origin")) if dem.get("source") != "copernicus" else []))
         rv = maps.get("rivers")
         if rv:
             doc.para("Rivers", size=BODY)
@@ -318,6 +353,19 @@ def build_report(record, cfg, run_dir):
             doc.rows(_origin_rows(lo.get("boundaries_origin")) + [
                 ("Local file", lo.get("boundaries_file")),
                 ("File SHA-256", lo.get("boundaries_sha256"))])
+        dp = maps.get("depth")
+        if dp:
+            for ev in _list(dp.get("events")):
+                ev = _dict(ev)
+                for f in _list(ev.get("outline_files")) + _list(ev.get("aoi_files")):
+                    f = _dict(f)
+                    doc.para(f"Flood outline, {ev.get('label') or ev.get('id')}: {f.get('file')}",
+                             size=BODY)
+                    doc.rows(_origin_rows(f.get("origin")) + [
+                        ("Read", ", ".join(_list(f.get("read")))),
+                        ("Filter", f.get("where") or "none"),
+                        ("File SHA-256", "; ".join(f"{k}: {v}" for k, v in f["sha256"].items())
+                         if isinstance(f.get("sha256"), dict) else f.get("sha256"))])
         tk = maps.get("tanaka")
         if tk:
             doc.para("Terrain layer (Tanaka, viewer)", size=BODY)
@@ -378,6 +426,20 @@ def build_report(record, cfg, run_dir):
                             for ev in _list(s.get("events")))
             rows.append((TITLES["storm"], f"{evs}; days missing: "
                          f"{len(s.get('storm_days_missing') or [])}"))
+        dp = maps.get("depth")
+        if dp:
+            rows.append((TITLES["depth"], f"{dp.get('method', '')}; shore smoothing "
+                         f"{dp.get('smooth_px')} cells; patches under {dp.get('min_patch_km2')} "
+                         f"km² dropped, dry islands under {dp.get('fill_islands_km2')} km² filled; "
+                         f"shores within {dp.get('edge_buffer_px')} cells of the mapped edge "
+                         f"left out; classes "
+                         f"{', '.join(f'{v:g}' for v in dp.get('class_edges_m', []))} m"))
+        fl = maps.get("floor")
+        if fl:
+            rows.append((TITLES["floor"], f"freeboard {fl.get('freeboard_m')} m; low-land rule "
+                         f"{fl.get('hand_rule')}; classes "
+                         f"{', '.join(f'{v:g}' for v in fl.get('class_edges_m', []))} m; "
+                         f"{fl.get('method', '')}"))
         if i:
             sel = _dict(i.get("scene_selection"))
             rows.append((TITLES["image"], f"{i.get('resolution_m')} m; up to "
@@ -401,6 +463,17 @@ def build_report(record, cfg, run_dir):
                                              "storm") if k in maps]
         if "image" in maps:
             credits.append(_credit(cfg, "imagery"))
+        if "depth" in maps:
+            credits.append((cfg.get("depth") or {}).get("credit") or
+                           "Water depth: estimated from the flood outline and the DEM (FwDET "
+                           "method, Cohen et al. 2018, 2019).")
+            for ev in _list(maps["depth"].get("events")):
+                for f in _list(_dict(ev).get("outline_files")):
+                    og = _dict(_dict(f).get("origin"))
+                    if og:
+                        credits.append((og.get("credit") or f"Flood outline: {og.get('name', '')}")
+                                       .rstrip(".") + (f", {og['license']}" if og.get("license")
+                                                       else "") + ".")
         credits.append(f"Relief: {_credit(cfg, 'dem')}")
         if rv:
             credits.append(_credit(cfg, "rivers"))
